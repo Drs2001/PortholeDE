@@ -8,7 +8,6 @@ import qs.modules.widgets.quicksettingswidget.audiocontrols
 import qs.modules.widgets.quicksettingswidget.powerprofiles
 import qs.modules.widgets.quicksettingswidget.nightlight
 import qs.modules.widgets.quicksettingswidget.network
-import qs.modules.widgets.quicksettingswidget.media
 import qs.singletons
 
 Item {
@@ -19,21 +18,10 @@ Item {
     // (like the media card) adds height instead of squashing the tiles and sliders.
     readonly property int baseHeight: 300
     implicitHeight: baseHeight
-    // TODO(media): media controls are moving to the notification pane (Windows-style).
-    // To show them here again: uncomment the MediaCard block below and use
-    // implicitHeight: baseHeight + (mediaCard.visible ? mediaCard.implicitHeight + 12 : 0)
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // MediaCard {
-        //     id: mediaCard
-        //     Layout.fillWidth: true
-        //     Layout.preferredHeight: implicitHeight
-        //     Layout.leftMargin: 12
-        //     Layout.rightMargin: 12
-        //     Layout.topMargin: 12
-        // }
         Flow {
             id: trayIconsFlow
             Layout.fillWidth: true
