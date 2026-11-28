@@ -8,7 +8,7 @@ import qs.singletons
 Item {
     id: audioMenu
     required property var stack
-    implicitHeight: 300
+    implicitHeight: 380
 
     ColumnLayout {
         anchors.fill: parent
@@ -44,7 +44,7 @@ Item {
             }
             Text{
                 font.family: Themes.textFont
-                text: "Sound Output"
+                text: "Sound"
                 color: Themes.textColor
                 font.pixelSize: 14
                 verticalAlignment: Text.AlignVCenter
@@ -89,7 +89,7 @@ Item {
                         }
 
                         background: Rectangle{
-                            color: ((modelData.id == AudioManager.sink.id) || sinkButton.hovered) ? Themes.hoverOverlay : "transparent"
+                            color: ((modelData.id == AudioManager.sink?.id) || sinkButton.hovered) ? Themes.hoverOverlay : "transparent"
                             radius: 8
                         }
 
@@ -98,6 +98,80 @@ Item {
                         }
                     }
                 }
+                // ── Input: default mic volume + device picker ────────────────
+                Text {
+                    font.family: Themes.textFont
+                    text: "Input Devices"
+                    color: Themes.textColor
+                    font.bold: true
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                }
+
+                RowLayout {
+                    visible: !!AudioManager.source
+                    Layout.fillWidth: true
+
+                    Button {
+                        id: micMuteButton
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        background: Rectangle {
+                            color: micMuteButton.hovered ? Themes.hoverOverlay : "transparent"
+                            radius: 5
+                        }
+                        contentItem: Text {
+                            text: AudioManager.micIcon
+                            font.family: "Symbols Nerd Font"
+                            font.pixelSize: 18
+                            color: AudioManager.micMuted ? Themes.mutedTextColor : Themes.textColor
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: AudioManager.toggleMicMute()
+                    }
+
+                    VolumeSlider {
+                        id: micSlider
+                        Layout.fillWidth: true
+                        value: AudioManager.micVolume
+                        onMoved: AudioManager.setMicVolume(micSlider.value)
+                    }
+                }
+
+                Text {
+                    visible: AudioManager.inputDevices.length === 0
+                    font.family: Themes.textFont
+                    text: "No microphones found"
+                    color: Themes.mutedTextColor
+                    font.pixelSize: 12
+                }
+
+                Repeater {
+                    model: AudioManager.inputDevices
+                    delegate: Button {
+                        id: sourceButton
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData.description
+
+                        contentItem: Text {
+                            font.family: Themes.textFont
+                            text: modelData.description || modelData.name
+                            color: Themes.textColor
+                            horizontalAlignment: Text.AlignLeft
+                            elide: Text.ElideRight
+                        }
+
+                        background: Rectangle {
+                            color: ((modelData.id == AudioManager.source?.id) || sourceButton.hovered) ? Themes.hoverOverlay : "transparent"
+                            radius: 8
+                        }
+
+                        onClicked: AudioManager.setDefaultSource(modelData)
+                    }
+                }
+
                 Text {
                     font.family: Themes.textFont
                     text: "Volume Mixer"
