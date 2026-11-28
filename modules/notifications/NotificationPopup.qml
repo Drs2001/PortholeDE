@@ -53,7 +53,7 @@ PanelWindow {
         // Clicking the body runs the app's default action (e.g. focus the chat).
         TapHandler {
             enabled: notiPopup.defaultAction !== undefined
-            onTapped: NotificationManager.invokeAction(notiPopup.defaultAction)
+            onTapped: NotificationManager.invokeAction(notiPopup.defaultAction, notiPopup.shown.id)
         }
 
         ColumnLayout {
@@ -76,7 +76,7 @@ PanelWindow {
                     source: IconResolver.notificationIcon(notiPopup.shown.icon, notiPopup.shown.desktopEntry, notiPopup.shown.appName)
                 }
                 Text {
-                    text: notiPopup.shown.appName
+                    text: notiPopup.shown.appName ?? ""
                     color: Themes.textColor
                     font.family: Themes.textFont
                     elide: Text.ElideRight
@@ -117,7 +117,7 @@ PanelWindow {
                     Layout.preferredHeight: 48
                     Layout.preferredWidth: 48
                     Layout.alignment: Qt.AlignTop
-                    source: notiPopup.shown.image
+                    source: notiPopup.shown.image ?? ""
                     sourceSize: Qt.size(96, 96)   // render at 2x for a crisp downscale
                     fillMode: Image.PreserveAspectFit
                     mipmap: true
@@ -130,7 +130,7 @@ PanelWindow {
                     // Title (summary) — bold, like a Windows toast.
                     Text {
                         visible: notiPopup.shown.summary != ""
-                        text: notiPopup.shown.summary
+                        text: notiPopup.shown.summary ?? ""
                         color: Themes.textColor
                         font.family: Themes.textFont
                         font.bold: true
@@ -141,7 +141,7 @@ PanelWindow {
                     }
                     Text {
                         visible: notiPopup.shown.body != ""
-                        text: notiPopup.shown.body
+                        text: notiPopup.shown.body ?? ""
                         color: Themes.textColor
                         font.family: Themes.textFont
                         // Wrap within the fixed width (breaks long unbroken strings
@@ -185,7 +185,7 @@ PanelWindow {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
-                        onClicked: NotificationManager.invokeAction(actionButton.modelData)
+                        onClicked: NotificationManager.invokeAction(actionButton.modelData, notiPopup.shown.id)
                     }
                 }
             }
@@ -196,6 +196,6 @@ PanelWindow {
         id: dismissTimer
         interval: NotificationManager.timeoutFor(notiPopup.entry)
         running: interval > 0 && !hover.hovered
-        onTriggered: NotificationManager.expireCurrent()
+        onTriggered: NotificationManager.hideCurrent()
     }
 }

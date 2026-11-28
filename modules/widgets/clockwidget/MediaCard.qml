@@ -6,14 +6,15 @@ import Quickshell.Widgets
 import Quickshell.Services.Mpris
 import qs.singletons
 
-// "Now playing" card at the top of quick settings: art, title/artist, transport
+// "Now playing" card in the notification centre: art, title/artist, transport
 // controls and a seekable progress bar. Hidden when no player has a track.
 Rectangle {
     id: card
     readonly property var player: MediaManager.activePlayer
 
     visible: player !== null
-    implicitHeight: visible ? content.implicitHeight + 20 : 0
+    // Based on `player`, not `visible` (which is also false while a parent is hidden).
+    implicitHeight: player !== null ? content.implicitHeight + 20 : 0
     radius: 10
     color: Themes.tileInactiveColor
 
