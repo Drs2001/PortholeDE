@@ -18,6 +18,13 @@ Singleton {
     // multiplies by these to get the actual on-screen position.
     property int cellWidth: 80
     property int cellHeight: 90
+    // Height taken by the taskbar at the bottom of each screen (set by DesktopGrid);
+    // the grid window is screen.height - barHeight tall, so rows must fit in that.
+    property int barHeight: 50   // matches Bar.barHeight until DesktopGrid sets it
+
+    function gridRowsFor(so) {
+        return so ? Math.max(1, Math.floor((so.height - barHeight) / cellHeight)) : 10
+    }
 
     Connections {
         target: DesktopWatcher
@@ -138,7 +145,7 @@ Singleton {
         var screenObj = placedScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
         var screen = screenObj ? screenObj.name : ""
         var maxCols = screenObj ? Math.max(1, Math.floor(screenObj.width / cellWidth)) : 10
-        var maxRows = screenObj ? Math.max(1, Math.floor(screenObj.height / cellHeight)) : 10
+        var maxRows = gridRowsFor(screenObj)
 
         var cell = placedScreen
             ? findFreeCell(place.col, place.row, screen, maxCols, maxRows, inode)
@@ -254,7 +261,7 @@ Singleton {
                 }
             }
             var maxCols = screenObj ? Math.max(1, Math.floor(screenObj.width / cellWidth)) : 10
-            var maxRows = screenObj ? Math.max(1, Math.floor(screenObj.height / cellHeight)) : 10
+            var maxRows = gridRowsFor(screenObj)
 
             // Catches the -1 sentinel AND stale leftover values (e.g. old pixel-based
             // coordinates from before grid indices existed) that fall outside the
@@ -498,7 +505,7 @@ Singleton {
             } else {
                 var so = screenObjByName(screenName)
                 var maxCols = so ? Math.max(1, Math.floor(so.width / cellWidth)) : 10
-                var maxRows = so ? Math.max(1, Math.floor(so.height / cellHeight)) : 10
+                var maxRows = gridRowsFor(so)
                 var baseCol = Math.max(0, Math.min(Math.floor(x / cellWidth), maxCols - 1))
                 var baseRow = Math.max(0, Math.min(Math.floor(y / cellHeight), maxRows - 1))
                 moveItemsTo(items, baseCol, baseRow, screenName, maxCols, maxRows)
@@ -519,7 +526,9 @@ Singleton {
             var idx = findIndexByInode(items[i].inode)
             if (idx === -1) continue
             var src = desktopPath + "/" + desktopIcons.get(idx).name
-            Quickshell.execDetached({ command: ["mv", src, folderPath + "/"] })
+            // -n: never overwrite a same-named file already in the folder
+            // (the icon just stays on the Desktop instead).
+            Quickshell.execDetached({ command: ["mv", "-n", "--", src, folderPath + "/"] })
         }
     }
 
@@ -770,15 +779,43 @@ Singleton {
     // around the given cell. Name clashes get a " (copy)" suffix.
     function pasteClipboard(screenName, col, row) {
         if (clipboardFiles.length === 0) return
+        importFiles(clipboardFiles, clipboardCut ? "cut" : "copy", screenName, col, row)
+    }
+
+    // Files dragged in from another app (file manager, browser download bar...).
+    // Copied, not moved, so the source is never lost; name clashes get a
+    // " (copy)" suffix via pasteScript, which also never overwrites.
+    function dropExternalUrls(urls, screenName, x, y) {
+        var paths = []
+        for (var i = 0; i < urls.length; i++) {
+            var s = urls[i].toString()
+            if (!s.startsWith("file://")) continue      // ignore http:// etc.
+            var path = decodeURIComponent(s.slice("file://".length))
+            // Dropping a file that is already on the Desktop shouldn't duplicate it.
+            if (path.slice(0, path.lastIndexOf("/")) === desktopPath) continue
+            paths.push(path)
+        }
+        if (paths.length === 0) return
+        var so = screenObjByName(screenName)
+        var maxCols = so ? Math.max(1, Math.floor(so.width / cellWidth)) : 10
+        var maxRows = gridRowsFor(so)
+        var col = Math.max(0, Math.min(Math.floor(x / cellWidth), maxCols - 1))
+        var row = Math.max(0, Math.min(Math.floor(y / cellHeight), maxRows - 1))
+        importFiles(paths, "copy", screenName, col, row)
+    }
+
+    // Copies ("copy") or moves ("cut") the given absolute paths into ~/Desktop,
+    // placed around (col,row) on screenName.
+    function importFiles(paths, op, screenName, col, row) {
         var taken = desktopNames()
         var args = []
-        for (var i = 0; i < clipboardFiles.length; i++) {
-            var src = clipboardFiles[i]
+        for (var i = 0; i < paths.length; i++) {
+            var src = paths[i]
             var slash = src.lastIndexOf("/")
             var name = src.slice(slash + 1)
             if (!name) continue
             // Cutting from the Desktop and pasting back onto it is a no-op.
-            if (clipboardCut && src.slice(0, slash) === desktopPath) continue
+            if (op === "cut" && src.slice(0, slash) === desktopPath) continue
 
             var target = uniqueCopyName(name, taken)
             taken[target] = true
@@ -787,7 +824,7 @@ Singleton {
         }
         if (args.length === 0) return
         Quickshell.execDetached({
-            command: ["sh", "-c", pasteScript, "porthole", clipboardCut ? "cut" : "copy"].concat(args)
+            command: ["sh", "-c", pasteScript, "porthole", op].concat(args)
         })
     }
 

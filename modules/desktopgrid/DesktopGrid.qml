@@ -10,6 +10,9 @@ Variants {
     required property int barHeight
     model: Quickshell.screens
 
+    onBarHeightChanged: DesktopStateManager.barHeight = barHeight
+    Component.onCompleted: DesktopStateManager.barHeight = barHeight
+
     PanelWindow {
         id: gridWindow
         required property var modelData
@@ -195,11 +198,7 @@ Variants {
 
                 onDropped: function(drop) {
                     if (drop.hasUrls) {
-                        var desktopPath = Quickshell.env("HOME") + "/Desktop"
-                        var filePath = drop.urls[0].toString().replace("file://", "")
-                        Quickshell.execDetached({
-                            command: ["mv", filePath, desktopPath]
-                        });
+                        DesktopStateManager.dropExternalUrls(drop.urls, gridWindow.screen.name, drop.x, drop.y)
                         return
                     }
 
