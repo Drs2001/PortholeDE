@@ -29,6 +29,10 @@ Singleton {
 
     readonly property list<PwNode> sinks: nodes.sinks // A list of hardware devices that can output audio
     readonly property list<PwNode> sources: nodes.sources // A list of hardware devices that can input audio
+    // Microphones and other capture devices (excludes filter/loopback nodes that also carry audio).
+    readonly property list<PwNode> inputDevices: sources.filter(
+        node => (node.properties["media.class"] ?? "").startsWith("Audio/Source")
+    )
     readonly property list<PwNode> programs: nodes.programs // A list of programs with a audio stream, either outputting audio or inputing
     readonly property list<PwNode> outputPrograms: programs.filter( // List of programs outputting audio
         node => node.properties["media.class"]?.includes("Stream/Output/Audio")
@@ -38,6 +42,11 @@ Singleton {
     property real volumeLevel: 0.0
     property string volumePercentage: ""
     property PwNode sink: Pipewire.defaultAudioSink
+    // Default microphone. Bound directly (no polling) — PwObjectTracker keeps its audio props live.
+    property PwNode source: Pipewire.defaultAudioSource
+    readonly property real micVolume: source?.audio ? source.audio.volume : 0
+    readonly property bool micMuted: source?.audio ? source.audio.muted : true
+    readonly property string micIcon: String.fromCodePoint(micMuted || micVolume === 0 ? 0xF036D : 0xF036C) // mdi microphone(-off)
     // property real currentVolume: sink ? sink.audio.volume : 0
 
     // Function to update the audio icon based on current audio levels
@@ -97,6 +106,26 @@ Singleton {
         Pipewire.preferredDefaultAudioSink = newSink
     }
 
+    function setDefaultSource(newSource: PwNode): void {
+        Pipewire.preferredDefaultAudioSource = newSource
+    }
+
+    // Same approach as setVolume: wpctl is more reliable than the API for some (Bluetooth) devices.
+    function setMicVolume(newVolume: real): void {
+        if (source?.ready && source?.audio) {
+            source.audio.muted = false
+            Quickshell.execDetached({
+                command: ["wpctl", "set-volume", "@DEFAULT_SOURCE@", Math.max(0, Math.min(1.5, newVolume))]
+            })
+        }
+    }
+
+    function toggleMicMute(): void {
+        if (source?.ready && source?.audio) {
+            source.audio.muted = !source.audio.muted
+        }
+    }
+
     // Timer to poll current audio levels
     Timer {
         interval: 100
@@ -111,6 +140,6 @@ Singleton {
 
     PwObjectTracker {
         id: sinkTracker
-        objects: [...root.sinks, ...root.sources, ...root.programs]
+        objects: [...root.sinks, ...root.sources, ...root.programs, root.sink, root.source].filter(n => n)
     }
 }
