@@ -51,7 +51,7 @@ Item {
             // Windows 11 style toggle.
             Switch {
                 id: toggleSwitch
-                checked: BluetoothManager.adapter.enabled
+                checked: !!BluetoothManager.adapter?.enabled
                 onClicked: BluetoothManager.toggleBluetooth()
 
                 indicator: Rectangle {
@@ -79,7 +79,7 @@ Item {
 
         // ── Off state ────────────────────────────────────────────────────────
         Item {
-            visible: !BluetoothManager.adapter.enabled
+            visible: !BluetoothManager.adapter?.enabled
             Layout.fillWidth: true
             Layout.fillHeight: true
 
@@ -117,7 +117,7 @@ Item {
         // ── Device list ──────────────────────────────────────────────────────
         ScrollView {
             id: scroll
-            visible: BluetoothManager.adapter.enabled
+            visible: !!BluetoothManager.adapter?.enabled
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.rightMargin: 8
@@ -184,7 +184,7 @@ Item {
         // ── Footer: scan status + refresh ────────────────────────────────────
         Rectangle {
             id: bottomBar
-            visible: BluetoothManager.adapter.enabled
+            visible: !!BluetoothManager.adapter?.enabled
             Layout.fillWidth: true
             Layout.preferredHeight: 44
             color: "transparent"
@@ -203,7 +203,7 @@ Item {
 
                 Text {
                     font.family: Themes.textFont
-                    visible: BluetoothManager.adapter.discovering
+                    visible: !!BluetoothManager.adapter?.discovering
                     text: "Scanning…"
                     color: Themes.mutedTextColor
                     font.pixelSize: 12

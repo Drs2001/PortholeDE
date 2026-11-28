@@ -5,6 +5,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Widgets
+import Quickshell.Hyprland
 import Quickshell.Services.Notifications
 import qs.modules.widgets
 import qs.modules.notifications
@@ -22,7 +23,8 @@ Scope {
         bodySupported: true
         imageSupported: true
         keepOnReload: false
-        persistenceSupported: true
+        // Not true yet: there is no notification centre to keep them in.
+        persistenceSupported: false
 
         onNotification: (notification) => {
             NotificationManager.addNotification(notification)
@@ -115,13 +117,28 @@ Scope {
                 
             }
 
-            Variants {
-                model: NotificationManager.visibleNotifications
+        }
+    }
 
-                NotificationPopup {
-                    id: notificationPopup
-                }
-            }
+    // A single notification popup, on the monitor that had focus when it arrived
+    // (not one per bar, which duplicated it and its dismiss timer).
+    property var popupScreen: null
+
+    Connections {
+        target: NotificationManager
+        function onCurrentChanged() {
+            if (!NotificationManager.current) return
+            var name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
+            popupScreen = Quickshell.screens.find(s => s.name === name) || Quickshell.screens[0]
+        }
+    }
+
+    LazyLoader {
+        active: NotificationManager.current !== null && popupScreen !== null
+
+        NotificationPopup {
+            entry: NotificationManager.current
+            screen: popupScreen
         }
     }
 }

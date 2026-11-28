@@ -42,6 +42,7 @@ LazyLoader {
                     stack.currentItem.resetMenu()
                 }
                 menuOpen = false
+                closedAt = Date.now()
             }
         }
 

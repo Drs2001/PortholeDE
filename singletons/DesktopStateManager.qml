@@ -18,6 +18,13 @@ Singleton {
     // multiplies by these to get the actual on-screen position.
     property int cellWidth: 80
     property int cellHeight: 90
+    // Height taken by the taskbar at the bottom of each screen (set by DesktopGrid);
+    // the grid window is screen.height - barHeight tall, so rows must fit in that.
+    property int barHeight: 50   // matches Bar.barHeight until DesktopGrid sets it
+
+    function gridRowsFor(so) {
+        return so ? Math.max(1, Math.floor((so.height - barHeight) / cellHeight)) : 10
+    }
 
     Connections {
         target: DesktopWatcher
@@ -130,12 +137,19 @@ Singleton {
     function handleResolvedAdd(inode, name, isDir, iconName) {
         if (findIndexByInode(inode) !== -1) return   // already tracked
 
-        var screenObj = Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+        // Created from the context menu: place it where the user right-clicked.
+        var place = pendingPlacements[name]
+        if (place) delete pendingPlacements[name]
+        var placedScreen = place ? screenObjByName(place.screen) : null
+
+        var screenObj = placedScreen || (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
         var screen = screenObj ? screenObj.name : ""
         var maxCols = screenObj ? Math.max(1, Math.floor(screenObj.width / cellWidth)) : 10
-        var maxRows = screenObj ? Math.max(1, Math.floor(screenObj.height / cellHeight)) : 10
+        var maxRows = gridRowsFor(screenObj)
 
-        var cell = findFreeCell(0, 0, screen, maxCols, maxRows, inode)
+        var cell = placedScreen
+            ? findFreeCell(place.col, place.row, screen, maxCols, maxRows, inode)
+            : findFreeCell(0, 0, screen, maxCols, maxRows, inode)
 
         DBInterface.desktopIconEntryUpdate(inode, name, isDir, cell.col, cell.row, screen, iconName)
 
@@ -148,6 +162,7 @@ Singleton {
             screen: screen,
             iconName: iconName
         })
+        if (placedScreen) selectOnly(inode)
     }
 
     // Walks ~/Desktop and, per entry, resolves an icon-name candidate list:
@@ -246,7 +261,7 @@ Singleton {
                 }
             }
             var maxCols = screenObj ? Math.max(1, Math.floor(screenObj.width / cellWidth)) : 10
-            var maxRows = screenObj ? Math.max(1, Math.floor(screenObj.height / cellHeight)) : 10
+            var maxRows = gridRowsFor(screenObj)
 
             // Catches the -1 sentinel AND stale leftover values (e.g. old pixel-based
             // coordinates from before grid indices existed) that fall outside the
@@ -490,7 +505,7 @@ Singleton {
             } else {
                 var so = screenObjByName(screenName)
                 var maxCols = so ? Math.max(1, Math.floor(so.width / cellWidth)) : 10
-                var maxRows = so ? Math.max(1, Math.floor(so.height / cellHeight)) : 10
+                var maxRows = gridRowsFor(so)
                 var baseCol = Math.max(0, Math.min(Math.floor(x / cellWidth), maxCols - 1))
                 var baseRow = Math.max(0, Math.min(Math.floor(y / cellHeight), maxRows - 1))
                 moveItemsTo(items, baseCol, baseRow, screenName, maxCols, maxRows)
@@ -511,7 +526,9 @@ Singleton {
             var idx = findIndexByInode(items[i].inode)
             if (idx === -1) continue
             var src = desktopPath + "/" + desktopIcons.get(idx).name
-            Quickshell.execDetached({ command: ["mv", src, folderPath + "/"] })
+            // -n: never overwrite a same-named file already in the folder
+            // (the icon just stays on the Desktop instead).
+            Quickshell.execDetached({ command: ["mv", "-n", "--", src, folderPath + "/"] })
         }
     }
 
@@ -644,5 +661,344 @@ Singleton {
         } else {
             Quickshell.execDetached({ command: ["xdg-open", fpath] })
         }
+    }
+
+    // ── Context menu actions ────────────────────────────────────────────────
+    // filename -> { screen, col, row }: where a file we're about to create
+    // should land once inotify reports it (see handleResolvedAdd).
+    property var pendingPlacements: ({})
+
+    function desktopNames() {
+        var taken = {}
+        for (var i = 0; i < desktopIcons.count; i++) taken[desktopIcons.get(i).name] = true
+        return taken
+    }
+
+    // "New Folder", "New Folder 2", ... (the number goes before the extension).
+    function uniqueNewName(base, ext, taken) {
+        var name = base + ext
+        for (var n = 2; taken[name]; n++) name = base + " " + n + ext
+        return name
+    }
+
+    // Creates "New Folder" (or "New Folder 2", ...) at the given cell.
+    function createFolder(screenName, col, row) {
+        var name = uniqueNewName("New Folder", "", desktopNames())
+        pendingPlacements[name] = { screen: screenName, col: col, row: row }
+        // No -p: if the name exists after all (untracked file), mkdir just fails
+        // instead of reusing it.
+        Quickshell.execDetached({ command: ["mkdir", "--", desktopPath + "/" + name] })
+    }
+
+    // Creates an empty "New Document.txt" at the given cell.
+    function createDocument(screenName, col, row) {
+        var name = uniqueNewName("New Document", ".txt", desktopNames())
+        pendingPlacements[name] = { screen: screenName, col: col, row: row }
+        // set -C (noclobber): never truncate a file that already exists.
+        Quickshell.execDetached({ command: ["sh", "-c", 'set -C; : > "$1"', "porthole", desktopPath + "/" + name] })
+    }
+
+    // ── Paste ───────────────────────────────────────────────────────────────
+    // File managers put copied files on the clipboard as file:// URIs:
+    //   x-special/gnome-copied-files  "copy"/"cut" line, then URIs (GTK apps)
+    //   text/uri-list                 URIs; KDE marks a cut with
+    //                                 application/x-kde-cutselection = "1"
+    // checkClipboard() snapshots that into clipboardFiles / clipboardCut when
+    // the menu opens; pasteClipboard() copies (or moves, for a cut) them here.
+    property var clipboardFiles: []
+    property bool clipboardCut: false
+
+    readonly property string clipboardReadScript: `
+        types=$(wl-paste --list-types 2>/dev/null) || exit 0
+        has() { printf '%s\\n' "$types" | grep -qx "$1"; }
+        if has x-special/gnome-copied-files; then
+            wl-paste -n -t x-special/gnome-copied-files
+        elif has text/uri-list; then
+            if has application/x-kde-cutselection \\
+                && [ "$(wl-paste -n -t application/x-kde-cutselection)" = 1 ]; then
+                echo cut
+            else
+                echo copy
+            fi
+            wl-paste -n -t text/uri-list
+        fi
+    `
+
+    Process {
+        id: clipboardReader
+        command: ["sh", "-c", root.clipboardReadScript]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var lines = this.text.split("\n")
+                var files = []
+                for (var i = 1; i < lines.length; i++) {
+                    var uri = lines[i].trim()
+                    if (!uri.startsWith("file://")) continue   // also skips "#" comments
+                    // file:///path or file://host/path -> /path
+                    try {
+                        files.push(decodeURIComponent(uri.replace(/^file:\/\/[^\/]*/, "")))
+                    } catch (e) {}
+                }
+                root.clipboardCut = lines[0].trim() === "cut"
+                if (files.join("\n") !== root.clipboardFiles.join("\n")) root.clipboardFiles = files
+            }
+        }
+    }
+
+    function checkClipboard() {
+        clipboardReader.running = false
+        clipboardReader.running = true
+    }
+
+    // "photo.jpg" -> "photo (copy).jpg", "photo (copy 2).jpg", ...
+    function uniqueCopyName(name, taken) {
+        if (!taken[name]) return name
+        var dot = name.lastIndexOf(".")
+        var base = dot > 0 ? name.slice(0, dot) : name
+        var ext = dot > 0 ? name.slice(dot) : ""
+        var candidate = base + " (copy)" + ext
+        for (var n = 2; taken[candidate]; n++) candidate = base + " (copy " + n + ")" + ext
+        return candidate
+    }
+
+    readonly property string pasteScript: `
+        op="$1"; shift
+        while [ $# -ge 2 ]; do
+            if [ -e "$2" ]; then :            # never overwrite
+            elif [ "$op" = cut ]; then mv -n -- "$1" "$2"
+            else cp -a -- "$1" "$2"
+            fi
+            shift 2
+        done
+        # Like file managers: a cut is pasted once, then the clipboard is cleared.
+        [ "$op" = cut ] && wl-copy --clear
+        exit 0
+    `
+
+    // Pastes the files from the last checkClipboard() into ~/Desktop, placed
+    // around the given cell. Name clashes get a " (copy)" suffix.
+    function pasteClipboard(screenName, col, row) {
+        if (clipboardFiles.length === 0) return
+        importFiles(clipboardFiles, clipboardCut ? "cut" : "copy", screenName, col, row)
+    }
+
+    // Files dragged in from another app (file manager, browser download bar...).
+    // Copied, not moved, so the source is never lost; name clashes get a
+    // " (copy)" suffix via pasteScript, which also never overwrites.
+    function dropExternalUrls(urls, screenName, x, y) {
+        var paths = []
+        for (var i = 0; i < urls.length; i++) {
+            var s = urls[i].toString()
+            if (!s.startsWith("file://")) continue      // ignore http:// etc.
+            var path = decodeURIComponent(s.slice("file://".length))
+            // Dropping a file that is already on the Desktop shouldn't duplicate it.
+            if (path.slice(0, path.lastIndexOf("/")) === desktopPath) continue
+            paths.push(path)
+        }
+        if (paths.length === 0) return
+        var so = screenObjByName(screenName)
+        var maxCols = so ? Math.max(1, Math.floor(so.width / cellWidth)) : 10
+        var maxRows = gridRowsFor(so)
+        var col = Math.max(0, Math.min(Math.floor(x / cellWidth), maxCols - 1))
+        var row = Math.max(0, Math.min(Math.floor(y / cellHeight), maxRows - 1))
+        importFiles(paths, "copy", screenName, col, row)
+    }
+
+    // Copies ("copy") or moves ("cut") the given absolute paths into ~/Desktop,
+    // placed around (col,row) on screenName.
+    function importFiles(paths, op, screenName, col, row) {
+        var taken = desktopNames()
+        var args = []
+        for (var i = 0; i < paths.length; i++) {
+            var src = paths[i]
+            var slash = src.lastIndexOf("/")
+            var name = src.slice(slash + 1)
+            if (!name) continue
+            // Cutting from the Desktop and pasting back onto it is a no-op.
+            if (op === "cut" && src.slice(0, slash) === desktopPath) continue
+
+            var target = uniqueCopyName(name, taken)
+            taken[target] = true
+            pendingPlacements[target] = { screen: screenName, col: col, row: row }
+            args.push(src, desktopPath + "/" + target)
+        }
+        if (args.length === 0) return
+        Quickshell.execDetached({
+            command: ["sh", "-c", pasteScript, "porthole", op].concat(args)
+        })
+    }
+
+    function selectedPaths() {
+        var paths = []
+        for (var i = 0; i < selectedInodes.length; i++) {
+            var idx = findIndexByInode(selectedInodes[i])
+            if (idx !== -1) paths.push(desktopPath + "/" + desktopIcons.get(idx).name)
+        }
+        return paths
+    }
+
+    function openSelected() {
+        var inodes = selectedInodes.slice()
+        for (var i = 0; i < inodes.length; i++) activateIcon(inodes[i])
+    }
+
+    // Uses the freedesktop trash (restorable from the file manager). The watcher
+    // sees the files leave ~/Desktop and removes them from the grid.
+    function trashSelected() {
+        var paths = selectedPaths()
+        if (paths.length === 0) return
+        Quickshell.execDetached({ command: ["gio", "trash", "--"].concat(paths) })
+        clearSelection()
+    }
+
+    // ── Icon menu ───────────────────────────────────────────────────────────
+
+    // "Open With": the apps registered for the file's MIME type (what file
+    // managers list), default app first. Loaded async when the menu opens.
+    property string openWithPath: ""
+    property var openWithApps: []      // [{ id, name, icon }]
+    property bool openWithLoaded: false
+
+    readonly property string openWithScript: `
+        t=$(gio info -a standard::content-type -- "$1" 2>/dev/null | sed -n 's/.*standard::content-type: //p')
+        [ -n "$t" ] || exit 0
+        LC_ALL=C gio mime "$t" 2>/dev/null | sed -n \\
+            -e 's/^Default application for .*: /default|/p' \\
+            -e 's/^[[:space:]][[:space:]]*/app|/p'
+    `
+
+    Process {
+        id: openWithProc
+        property string forPath: ""
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (openWithProc.forPath !== root.openWithPath) return   // stale
+                var defaultId = ""
+                var ids = []
+                var lines = this.text.split("\n")
+                for (var i = 0; i < lines.length; i++) {
+                    var sep = lines[i].indexOf("|")
+                    if (sep === -1) continue
+                    var id = lines[i].slice(sep + 1).trim()
+                    if (lines[i].slice(0, sep) === "default") defaultId = id
+                    else ids.push(id)
+                }
+                if (defaultId) ids.unshift(defaultId)
+
+                var apps = []
+                var seen = {}
+                for (var j = 0; j < ids.length; j++) {
+                    var entry = IconResolver.byIdLoose(ids[j])
+                    if (!entry || seen[entry.id]) continue
+                    seen[entry.id] = true
+                    apps.push({ id: entry.id, name: entry.name, icon: entry.icon })
+                }
+                root.openWithApps = apps
+                root.openWithLoaded = true
+            }
+        }
+    }
+
+    function loadOpenWith(inode) {
+        var idx = findIndexByInode(inode)
+        if (idx === -1) return
+        openWithPath = desktopPath + "/" + desktopIcons.get(idx).name
+        openWithApps = []
+        openWithLoaded = false
+        openWithProc.running = false
+        openWithProc.forPath = openWithPath
+        openWithProc.command = ["sh", "-c", openWithScript, "porthole", openWithPath]
+        openWithProc.running = true
+    }
+
+    function openWith(appId) {
+        if (!openWithPath || !appId) return
+        Quickshell.execDetached({ command: ["gtk-launch", appId, openWithPath] })
+    }
+
+    // "Cut" / "Copy": the format GTK file managers (Nautilus, Nemo, Thunar)
+    // use, which our own Paste reads too.
+    function copySelected(cut) {
+        var paths = selectedPaths()
+        if (paths.length === 0) return
+        var uris = paths.map(p => "file://" + p.split("/").map(encodeURIComponent).join("/"))
+        var data = (cut ? "cut" : "copy") + "\n" + uris.join("\n")
+        Quickshell.execDetached({
+            command: ["sh", "-c", 'printf "%s" "$1" | wl-copy -t x-special/gnome-copied-files', "porthole", data]
+        })
+    }
+
+    // "Send To > Compressed (zipped) folder": zips the selection into
+    // "<name>.zip" next to `nearInode` (the icon that was right-clicked).
+    function compressSelected(nearInode) {
+        var names = []
+        for (var i = 0; i < selectedInodes.length; i++) {
+            var idx = findIndexByInode(selectedInodes[i])
+            if (idx !== -1) names.push(desktopIcons.get(idx).name)
+        }
+        if (names.length === 0) return
+
+        var nearIdx = findIndexByInode(nearInode)
+        var near = nearIdx !== -1 ? desktopIcons.get(nearIdx) : desktopIcons.get(findIndexByInode(selectedInodes[0]))
+        var base = String(near.name)
+        var dot = base.lastIndexOf(".")
+        if (!near.isDir && dot > 0) base = base.slice(0, dot)
+
+        var zip = uniqueNewName(base, ".zip", desktopNames())
+        pendingPlacements[zip] = { screen: near.screen, col: near.gridX, row: near.gridY }
+        // bsdtar (libarchive) ships with pacman; -a picks zip from the suffix.
+        Quickshell.execDetached({
+            command: ["sh", "-c", 'd="$1"; out="$2"; shift 2; cd "$d" && bsdtar -a -cf "$out" -- "$@"',
+                      "porthole", desktopPath, zip].concat(names)
+        })
+    }
+
+    // "Rename": edited in place on the icon (see DesktopIcon). The watcher
+    // picks up the rename and updates the model.
+    property string renamingInode: ""
+    property string renamingScreen: ""
+    property string renameDraft: ""
+
+    function beginRename(inode) {
+        var idx = findIndexByInode(inode)
+        if (idx === -1) return
+        var e = desktopIcons.get(idx)
+        renameDraft = e.name
+        renamingScreen = e.screen
+        selectOnly(inode)
+        renamingInode = String(inode)
+    }
+
+    function cancelRename() {
+        renamingInode = ""
+    }
+
+    // Why `name` can't be used ("" if it can).
+    function renameError(name) {
+        var n = String(name).trim()
+        var idx = findIndexByInode(renamingInode)
+        var current = idx !== -1 ? desktopIcons.get(idx).name : ""
+        if (!n) return "Name can't be empty"
+        if (n.indexOf("/") !== -1) return "Name can't contain \"/\""
+        if (n === "." || n === "..") return "Invalid name"
+        if (n !== current && desktopNames()[n]) return "A file with that name already exists"
+        return ""
+    }
+
+    // Applies the draft; an invalid or unchanged name just ends editing.
+    function commitRename() {
+        if (!renamingInode) return
+        var idx = findIndexByInode(renamingInode)
+        var newName = renameDraft.trim()
+        var ok = idx !== -1 && !renameError(newName)
+        renamingInode = ""
+        if (!ok) return
+        var oldName = desktopIcons.get(idx).name
+        if (newName === oldName) return
+        Quickshell.execDetached({ command: ["mv", "-n", "--", desktopPath + "/" + oldName, desktopPath + "/" + newName] })
+    }
+
+    function openTerminalHere() {
+        Quickshell.execDetached({ command: ["kitty", "--directory", desktopPath] })
     }
 }

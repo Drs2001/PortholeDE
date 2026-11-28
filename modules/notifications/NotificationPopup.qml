@@ -3,13 +3,21 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import Quickshell
 import Quickshell.Widgets
+import Quickshell.Services.Notifications
 import qs.singletons
 
+// One popup for the whole shell, created by Bar.qml while NotificationManager.current
+// is set. `entry` is a NotificationManager entry; `screen` is chosen by Bar.qml.
 PanelWindow {
     id: notiPopup
-    required property var modelData
+    required property var entry
+    // Non-null view of entry, so bindings stay quiet during the frame it is cleared.
+    readonly property var shown: entry || ({})
+    readonly property var actions: entry && entry.ref
+        ? Array.from(entry.ref.actions).filter(a => a.identifier !== "default") : []
+    readonly property var defaultAction: entry && entry.ref
+        ? Array.from(entry.ref.actions).find(a => a.identifier === "default") : undefined
 
-    screen: root.modelData
     visible: true
     color: "transparent"
 
@@ -33,6 +41,20 @@ PanelWindow {
         anchors.fill: parent
         color: Themes.primaryColor
         radius: 10
+        // Critical notifications get an accent outline and stay until dismissed.
+        border.width: notiPopup.shown.urgency === NotificationUrgency.Critical ? 2 : 0
+        border.color: "#ff6633"
+
+        // Hovering pauses the auto-dismiss timer.
+        HoverHandler {
+            id: hover
+        }
+
+        // Clicking the body runs the app's default action (e.g. focus the chat).
+        TapHandler {
+            enabled: notiPopup.defaultAction !== undefined
+            onTapped: NotificationManager.invokeAction(notiPopup.defaultAction)
+        }
 
         ColumnLayout {
             id: bodyColumn
@@ -51,10 +73,10 @@ PanelWindow {
 
                 IconImage {
                     implicitSize: 22
-                    source: IconResolver.notificationIcon(modelData.icon, modelData.desktopEntry, modelData.appName)
+                    source: IconResolver.notificationIcon(notiPopup.shown.icon, notiPopup.shown.desktopEntry, notiPopup.shown.appName)
                 }
                 Text {
-                    text: modelData.appName
+                    text: notiPopup.shown.appName
                     color: Themes.textColor
                     font.family: Themes.textFont
                     elide: Text.ElideRight
@@ -77,9 +99,7 @@ PanelWindow {
                         verticalAlignment: Text.AlignVCenter
                     }
 
-                    onClicked: {
-                        NotificationManager.updateVisibleNotification()
-                    }
+                    onClicked: NotificationManager.dismissCurrent()
                 }
             }
 
@@ -93,11 +113,11 @@ PanelWindow {
                 spacing: 10
 
                 Image {
-                    visible: modelData.image != ""
+                    visible: notiPopup.shown.image != ""
                     Layout.preferredHeight: 48
                     Layout.preferredWidth: 48
                     Layout.alignment: Qt.AlignTop
-                    source: modelData.image
+                    source: notiPopup.shown.image
                     sourceSize: Qt.size(96, 96)   // render at 2x for a crisp downscale
                     fillMode: Image.PreserveAspectFit
                     mipmap: true
@@ -109,8 +129,8 @@ PanelWindow {
 
                     // Title (summary) — bold, like a Windows toast.
                     Text {
-                        visible: modelData.summary != ""
-                        text: modelData.summary
+                        visible: notiPopup.shown.summary != ""
+                        text: notiPopup.shown.summary
                         color: Themes.textColor
                         font.family: Themes.textFont
                         font.bold: true
@@ -120,8 +140,8 @@ PanelWindow {
                         Layout.fillWidth: true
                     }
                     Text {
-                        visible: modelData.body != ""
-                        text: modelData.body
+                        visible: notiPopup.shown.body != ""
+                        text: notiPopup.shown.body
                         color: Themes.textColor
                         font.family: Themes.textFont
                         // Wrap within the fixed width (breaks long unbroken strings
@@ -134,18 +154,48 @@ PanelWindow {
                     }
                 }
             }
+
+            // ── Actions (e.g. "Reply", "Mark as read") ───────────────────────
+            RowLayout {
+                visible: notiPopup.actions.length > 0
+                Layout.fillWidth: true
+                Layout.leftMargin: 10
+                Layout.rightMargin: 10
+                Layout.bottomMargin: 10
+                spacing: 6
+
+                Repeater {
+                    model: notiPopup.actions
+
+                    Button {
+                        id: actionButton
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 28
+
+                        background: Rectangle {
+                            color: actionButton.hovered ? Themes.primaryHoverColor : Qt.darker(Themes.primaryColor, 1.15)
+                            radius: 6
+                        }
+                        contentItem: Text {
+                            text: actionButton.modelData.text
+                            color: Themes.textColor
+                            font.family: Themes.textFont
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: NotificationManager.invokeAction(actionButton.modelData)
+                    }
+                }
+            }
         }
     }
 
     Timer {
         id: dismissTimer
-        interval: 5000
-        onTriggered: {
-            NotificationManager.updateVisibleNotification()
-        }
-    }
-
-    Component.onCompleted: {
-        dismissTimer.start()
+        interval: NotificationManager.timeoutFor(notiPopup.entry)
+        running: interval > 0 && !hover.hovered
+        onTriggered: NotificationManager.expireCurrent()
     }
 }

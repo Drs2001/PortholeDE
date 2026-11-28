@@ -184,6 +184,7 @@ LazyLoader {
             }
             else{
                 menuOpen = false
+                closedAt = Date.now()
             }
         }
 

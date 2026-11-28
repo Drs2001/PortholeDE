@@ -8,8 +8,10 @@ import qs.singletons
 
 Variants {
     required property int barHeight
-    property var rightClickMenuOpen: false
     model: Quickshell.screens
+
+    onBarHeightChanged: DesktopStateManager.barHeight = barHeight
+    Component.onCompleted: DesktopStateManager.barHeight = barHeight
 
     PanelWindow {
         id: gridWindow
@@ -26,6 +28,145 @@ Variants {
         // modifier state, so pointer events report modifiers == 0 and Ctrl+click
         // can't be distinguished from a plain click.
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+
+        // Grid cell under the last right-click on empty desktop (new and pasted
+        // files are placed there).
+        property int menuCol: 0
+        property int menuRow: 0
+        // Which menu is open ("desktop" / "icon"), so async results (clipboard,
+        // Open With apps) refresh the right one.
+        property string menuKind: ""
+        // Icon that was right-clicked (the selection may contain more).
+        property string menuInode: ""
+
+        function desktopMenuItems() {
+            return [
+                { text: "Refresh", icon: "view-refresh", action: "refresh" },
+                { separator: true },
+                { text: "Paste", icon: "edit-paste", action: "paste",
+                  enabled: DesktopStateManager.clipboardFiles.length > 0 },
+                { text: "New", icon: "document-new", children: [
+                    { text: "Folder", icon: "folder-new", action: "new-folder" },
+                    { text: "Document", icon: "text-x-generic", action: "new-document" }
+                ] },
+                { separator: true },
+                { text: "Open in Terminal", icon: "utilities-terminal", action: "terminal" }
+            ]
+        }
+
+        function openDesktopMenu(x, y) {
+            DesktopStateManager.clearSelection()
+            DesktopStateManager.checkClipboard()
+            menuCol = Math.floor(x / DesktopStateManager.cellWidth)
+            menuRow = Math.floor(y / DesktopStateManager.cellHeight)
+            menuKind = "desktop"
+            contextMenu.openAt(x, y, desktopMenuItems())
+        }
+
+        function openWithItems() {
+            if (!DesktopStateManager.openWithLoaded) return [{ text: "Loading…", enabled: false }]
+            var apps = DesktopStateManager.openWithApps
+            if (apps.length === 0) return [{ text: "No applications found", enabled: false }]
+            return apps.map(a => ({ text: a.name, icon: a.icon, action: "open-with:" + a.id }))
+        }
+
+        // Acts on the current selection (DesktopIcon adds the right-clicked
+        // icon to / makes it the selection before calling this). Open With and
+        // Rename only make sense for a single item.
+        function iconMenuItems() {
+            var count = DesktopStateManager.selectedInodes.length
+            var single = count === 1
+            var items = [
+                { text: single ? "Open" : "Open " + count + " Items", icon: "document-open", action: "open" }
+            ]
+            if (single) items.push({ text: "Open With", icon: "system-run", children: openWithItems() })
+            items.push(
+                { separator: true },
+                { text: "Send To", icon: "document-send", children: [
+                    { text: "Compressed (zipped) folder", icon: "package-x-generic", action: "zip" }
+                ] },
+                { separator: true },
+                { text: "Cut", icon: "edit-cut", action: "cut" },
+                { text: "Copy", icon: "edit-copy", action: "copy" },
+                { separator: true },
+                { text: "Delete", icon: "edit-delete", action: "trash" },
+                { text: "Rename", icon: "edit-rename", action: "rename", enabled: single }
+            )
+            return items
+        }
+
+        function openIconMenu(x, y, inode) {
+            menuInode = inode
+            menuKind = "icon"
+            if (DesktopStateManager.selectedInodes.length === 1) DesktopStateManager.loadOpenWith(inode)
+            contextMenu.openAt(x, y, iconMenuItems())
+        }
+
+        // Clipboard check / Open With lookup are async: refresh the open menu
+        // when their results arrive.
+        Connections {
+            target: DesktopStateManager
+            function onClipboardFilesChanged() {
+                if (gridWindow.menuKind === "desktop" && contextMenu.visible) {
+                    contextMenu.items = gridWindow.desktopMenuItems()
+                }
+            }
+            function onOpenWithLoadedChanged() {
+                if (gridWindow.menuKind === "icon" && contextMenu.visible) {
+                    contextMenu.items = gridWindow.iconMenuItems()
+                }
+            }
+        }
+
+        DesktopContextMenu {
+            id: contextMenu
+            anchor.window: gridWindow
+
+            onTriggered: action => {
+                var screenName = gridWindow.screen.name
+                if (action.startsWith("open-with:")) {
+                    DesktopStateManager.openWith(action.slice("open-with:".length))
+                    return
+                }
+                switch (action) {
+                // Desktop menu
+                case "refresh":
+                    Quickshell.reload(false)
+                    break
+                case "paste":
+                    DesktopStateManager.pasteClipboard(screenName, gridWindow.menuCol, gridWindow.menuRow)
+                    break
+                case "new-folder":
+                    DesktopStateManager.createFolder(screenName, gridWindow.menuCol, gridWindow.menuRow)
+                    break
+                case "new-document":
+                    DesktopStateManager.createDocument(screenName, gridWindow.menuCol, gridWindow.menuRow)
+                    break
+                case "terminal":
+                    DesktopStateManager.openTerminalHere()
+                    break
+                // Icon menu
+                case "open":
+                    DesktopStateManager.openSelected()
+                    break
+                case "zip":
+                    DesktopStateManager.compressSelected(gridWindow.menuInode)
+                    break
+                case "cut":
+                    DesktopStateManager.copySelected(true)
+                    break
+                case "copy":
+                    DesktopStateManager.copySelected(false)
+                    break
+                case "trash":
+                    DesktopStateManager.trashSelected()
+                    break
+                case "rename":
+                    DesktopStateManager.beginRename(gridWindow.menuInode)
+                    break
+                }
+            }
+        }
 
         Rectangle {
             anchors.fill: parent
@@ -57,11 +198,7 @@ Variants {
 
                 onDropped: function(drop) {
                     if (drop.hasUrls) {
-                        var desktopPath = Quickshell.env("HOME") + "/Desktop"
-                        var filePath = drop.urls[0].toString().replace("file://", "")
-                        Quickshell.execDetached({
-                            command: ["mv", filePath, desktopPath]
-                        });
+                        DesktopStateManager.dropExternalUrls(drop.urls, gridWindow.screen.name, drop.x, drop.y)
                         return
                     }
 
@@ -83,6 +220,8 @@ Variants {
                 readonly property real originY: gridWindow.screen.y
 
                 onPressed: mouse => {
+                    // Clicking empty desktop finishes a rename in progress.
+                    if (DesktopStateManager.renamingInode) DesktopStateManager.commitRename()
                     if (mouse.button === Qt.LeftButton) {
                         // Ctrl keeps the existing selection and adds to it.
                         var additive = (mouse.modifiers & Qt.ControlModifier)
@@ -104,7 +243,7 @@ Variants {
 
                 onClicked: event => {
                     if (event.button === Qt.RightButton) {
-                        //TODO: Add right click menu that communicates with all windows
+                        gridWindow.openDesktopMenu(event.x, event.y)
                     }
                 }
             }
@@ -113,6 +252,7 @@ Variants {
                 model: DesktopStateManager.desktopIcons
                 delegate: DesktopIcon {
                     screenName: gridWindow.screen.name
+                    onContextMenuRequested: (x, y, inode) => gridWindow.openIconMenu(x, y, inode)
                 }
             }
 
