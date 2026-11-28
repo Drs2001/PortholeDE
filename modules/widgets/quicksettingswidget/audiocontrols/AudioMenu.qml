@@ -54,7 +54,6 @@ Item {
 
         ScrollView {
             id: scroll
-            visible: BluetoothManager.adapter.enabled
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.rightMargin: 10

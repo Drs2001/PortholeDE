@@ -63,12 +63,14 @@ Singleton {
 
     // Sets the pairability of the bluetooth adapter.(This is needed so that the device can bond to the adapter, otherwise it only soft connects)
     function enablePairable(){
+        if (!adapter) return
         adapter.pairableTimeout = 10 // set the pairable timeout to ensure it always disables pairing (May update later to manual enable/ disable of pairable)
         adapter.pairable = true
     }
 
     // Toggle the bluetooth adapter(adapter.state, 0 = Disabled, 1 = Enabled, 4 = Blocked)
     function toggleBluetooth(){
+        if (!adapter) return
         if(adapter.state == 4){
             bluetoothUnblock.running = true
         }
