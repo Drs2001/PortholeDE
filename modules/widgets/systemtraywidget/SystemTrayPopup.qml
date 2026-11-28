@@ -54,6 +54,7 @@ PopupWindow {
         }
         else{
             menuOpen = false
+            closedAt = Date.now()
         }
     }
 

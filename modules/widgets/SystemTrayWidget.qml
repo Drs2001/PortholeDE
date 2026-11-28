@@ -7,6 +7,7 @@ import qs.singletons
 Button {
     id: sysTrayButton
     property bool menuOpen: false
+    property double closedAt: 0   // when the popup last closed (see onClicked)
 
     implicitWidth: 32
     implicitHeight: parent.height
@@ -31,13 +32,15 @@ Button {
     }
 
     onClicked: {
-        if(menuOpen){
+        // A press outside the popup clears its focus grab and hides it before this
+        // click lands; without the closedAt check that same click would reopen it.
+        if (menuOpen) {
             trayPopup.visible = false
-        }
-        else{
+            menuOpen = false
+        } else if (Date.now() - closedAt > 300) {
             trayPopup.visible = true
+            menuOpen = true
         }
-        menuOpen = !menuOpen
     }
 
     SystemTrayPopup{

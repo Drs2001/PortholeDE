@@ -11,6 +11,7 @@ Button {
     property string imageSource: "root:/assets/archlogo.svg"
     property string alternateImageSource: "root:/assets/toothless.gif"
     property bool menuOpen: false
+    property double closedAt: 0   // when the popup last closed (see onClicked)
 
     contentItem: AnimatedImage {
         id: buttonImage
@@ -29,13 +30,15 @@ Button {
     }
 
     onClicked: {
-        if(menuOpen){
+        // A press outside the popup clears its focus grab and hides it before this
+        // click lands; without the closedAt check that same click would reopen it.
+        if (menuOpen) {
             popupLoader.item.visible = false
-        }
-        else{
+            menuOpen = false
+        } else if (Date.now() - closedAt > 300) {
             popupLoader.item.visible = true
+            menuOpen = true
         }
-        menuOpen = !menuOpen
     }
 
     StartPopup{
