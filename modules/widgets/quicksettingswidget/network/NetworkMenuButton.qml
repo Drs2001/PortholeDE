@@ -33,7 +33,7 @@ ColumnLayout{
                         return wifiToggle.hovered ? Themes.accentHover : Themes.accentColor
                     }
                     else {
-                        return wifiToggle.hovered ? Themes.primaryHoverColor : Themes.utilButtonDisabled
+                        return wifiToggle.hovered ? Themes.tileInactiveHoverColor : Themes.tileInactiveColor
                     }
                 }
             }
@@ -64,21 +64,24 @@ ColumnLayout{
                         return wifiOpen.hovered ? Themes.accentHover : Themes.accentColor
                     }
                     else {
-                        return wifiOpen.hovered ? Themes.primaryHoverColor : Themes.utilButtonDisabled
+                        return wifiOpen.hovered ? Themes.tileInactiveHoverColor : Themes.tileInactiveColor
                     }
                 }
             }
 
             onClicked: {
-                // stack.push("BluetoothMenu.qml", {stack: stack})
-                console.log(NetworkManager.wifiEnabled)
+                stack.push("NetworkMenu.qml", {stack: stack}) // Push files as QML wraps files as components
             }
         }
     }
 
     Text {
+        font.family: Themes.textFont
         Layout.alignment: Qt.AlignHCenter
-        text: "Wifi"
+        Layout.maximumWidth: buttonWidth
+        elide: Text.ElideRight
+        // Show the connected network's name, like Windows' quick settings.
+        text: NetworkManager.activeWifi ? NetworkManager.activeWifi.name : "Wi-Fi"
         color: Themes.textColor
     }
 }
